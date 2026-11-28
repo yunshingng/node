@@ -9,8 +9,9 @@ ips = sorted({x[4][0] for x in socket.getaddrinfo(host, 443, type=socket.SOCK_DG
 (OUT / "resolved.json").write_text(json.dumps({"host":host,"ips":ips}, indent=2)+"\n")
 
 with sync_playwright() as p:
-    browser = p.chromium.launch(headless=True, args=["--no-sandbox"])
-    page = browser.new_page()
+    browser = p.chromium.launch(headless=True, args=["--no-sandbox", "--ignore-certificate-errors"])
+    context = browser.new_context(ignore_https_errors=True)
+    page = context.new_page()
     page.goto("https://echo.semantic-ui.com/", wait_until="domcontentloaded", timeout=60000)
     page.wait_for_timeout(4000)
     before = page.locator("body").inner_text(timeout=10000)
