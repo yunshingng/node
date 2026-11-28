@@ -9,7 +9,7 @@ export DYLD_LIBRARY_PATH="$MSQUIC_LIB_DIR${DYLD_LIBRARY_PATH:+:$DYLD_LIBRARY_PAT
 ulimit -c unlimited || true
 python3 "$ROOT/public-quic-stun-target.py"
 
-PEER_IP="$(python3 -c 'import json;print(json.load(open("msquic-internet-results/client/server.json"))["server_ip"])")"
+PEER_IP="$(python3 -c 'import json;print(json.load(open("msquic-internet-results/client/server.json"))["server_ip"])')"
 PEER_PORT=443
 sudo -E python3 "$ROOT/public-quic-sniffer.py" "$PEER_IP" "$PEER_PORT" 0.0.0.0 45678 >"$RESULTS/sniffer.log" 2>&1 &
 SNIFFER_PID=$!
