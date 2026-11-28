@@ -16,7 +16,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          for run_id in 46171512418 46171515831 46171520288 46171525729 46171602664 46171607123 46171917572; do
+          for run_id in 46171512418 46171515831 46171520288 46171525729 46171602664 46171607123 46171917572 46175087794; do
             echo "Cancelling redundant legacy run $run_id"
             curl -sS -X POST \
               -H "Accept: application/vnd.github+json" \
