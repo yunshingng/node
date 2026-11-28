@@ -1,0 +1,27 @@
+name: Cancel redundant MsQuic validation runs
+on:
+  push:
+    branches:
+      - security-research/msquic-v2-retry-e2e
+    paths:
+      - ".github/workflows/cancel-redundant-msquic.yml"
+permissions:
+  actions: write
+jobs:
+  cancel-redundant:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Cancel only redundant legacy runs from this validation attempt
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for run_id in 46171512418 46171515831 46171520288 46171525729; do
+            echo "Cancelling redundant legacy run $run_id"
+            curl --fail-with-body -sS -X POST \
+              -H "Accept: application/vnd.github+json" \
+              -H "Authorization: Bearer $GH_TOKEN" \
+              -H "X-GitHub-Api-Version: 2022-11-28" \
+              "https://api.github.com/repos/yunshingng/node/actions/runs/$run_id/cancel"
+            echo
+          done
