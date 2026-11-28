@@ -1,0 +1,82 @@
+name: MsQuic exact-peer off-path spoof via UDP hole punch
+on:
+  push:
+    branches:
+      - security-research/msquic-v2-retry-e2e
+    paths:
+      - "security-research/msquic-v2-retry-null-deref/quic-punch-*"
+      - "security-research/msquic-v2-retry-null-deref/quic-punch-app/**"
+      - ".github/workflows/msquic-quic-hole-punch.yml"
+permissions:
+  contents: write
+jobs:
+  quic-server:
+    name: Independent QUIC server behind NAT (runner A)
+    runs-on: macos-15-intel
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.403
+      - name: Build official Release MsQuic and QUIC punch app
+        run: |
+          bash security-research/msquic-v2-retry-null-deref/build-msquic-macos.sh
+          dotnet build security-research/msquic-v2-retry-null-deref/quic-punch-app/MsQuicPunchE2E.csproj --configuration Release
+      - name: Hole-punch and launch MsQuic server on the same UDP port
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: bash security-research/msquic-v2-retry-null-deref/quic-punch-server-macos.sh
+      - name: Upload server evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: quic-punch-server-evidence
+          path: msquic-punch-results/server/
+          if-no-files-found: warn
+  quic-client:
+    name: Real MsQuic client behind independent NAT (runner B)
+    runs-on: macos-15-intel
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.403
+      - name: Build official Release MsQuic and QUIC punch app
+        run: |
+          bash security-research/msquic-v2-retry-null-deref/build-msquic-macos.sh
+          dotnet build security-research/msquic-v2-retry-null-deref/quic-punch-app/MsQuicPunchE2E.csproj --configuration Release
+      - name: Hole-punch, establish real QUIC connection, and capture spoofed packets
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: bash security-research/msquic-v2-retry-null-deref/quic-punch-client-macos.sh
+      - name: Upload client evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: quic-punch-client-evidence
+          path: msquic-punch-results/client/
+          if-no-files-found: warn
+  offpath-attacker:
+    name: Independent off-path spoof source (runner C)
+    runs-on: macos-15-intel
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Scapy
+        run: |
+          python3 -m venv .venv
+          .venv/bin/python -m pip install --upgrade pip
+          .venv/bin/python -m pip install scapy
+      - name: Spoof exact peer tuple only after QUIC connection is live
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: sudo -E .venv/bin/python security-research/msquic-v2-retry-null-deref/quic-punch-attacker-macos.py
+      - name: Upload attacker evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: quic-punch-attacker-evidence
+          path: msquic-punch-results/attacker/
+          if-no-files-found: warn
