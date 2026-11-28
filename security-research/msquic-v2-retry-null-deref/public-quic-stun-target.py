@@ -54,7 +54,7 @@ if len(mapped)!=1:
     (OUT/"stun-mappings.json").write_text(json.dumps(rows,indent=2)+"\n")
     raise SystemExit("FAIL: Mac runner NAT mapping is endpoint-dependent across STUN peers")
 client_ip,client_port=next(iter(mapped))
-quic_ip=socket.getaddrinfo("cloudflare-quic.com",443,type=socket.SOCK_DGRAM)[0][4][0]
+quic_ip=socket.getaddrinfo("cloudflare-quic.com",443,family=socket.AF_INET,type=socket.SOCK_DGRAM)[0][4][0]
 obj={
  "peer_host":"cloudflare-quic.com","peer_ip":quic_ip,"peer_port":443,
  "client_public_ip":client_ip,"client_public_port":client_port,
