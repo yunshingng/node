@@ -5,7 +5,7 @@ ROOT=pathlib.Path("msquic-punch-results/attacker");ROOT.mkdir(parents=True,exist
 COORD="security-research/msquic-v2-retry-null-deref/nettest-coord.py"
 def wait(name,path,secs="240"):subprocess.run(["python3",COORD,"wait",name,str(path),secs],check=True)
 client=ROOT/"client-ready.json";ready=ROOT/"quic-ready.json"
-wait("client-ready.json",client);wait("quic-ready.json",ready)
+wait("client-ready.json",client,"900");wait("quic-ready.json",ready,"300")
 c=json.loads(client.read_text());q=json.loads(ready.read_text())
 if c["server_peer"]!=q["server_peer"]:raise SystemExit(f"FAIL peer tuple disagreement {c['server_peer']} != {q['server_peer']}")
 server_ip,server_port=q["server_peer"].rsplit(":",1);target_ip,target_port=q["client_remote"].rsplit(":",1)
