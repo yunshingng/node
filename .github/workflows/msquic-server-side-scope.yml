@@ -1,0 +1,33 @@
+name: MsQuic server-side QUICv2 Retry DoS scope test
+
+on:
+  push:
+    branches:
+      - security-research/msquic-server-side-scope
+    paths:
+      - "security-research/msquic-v2-retry-null-deref/server-side/**"
+      - ".github/workflows/msquic-server-side-scope.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  established-server-scope:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.100
+      - name: Build official Release MsQuic and .NET 10.0.15 runtime
+        run: bash security-research/msquic-v2-retry-null-deref/build-msquic-e2e.sh
+      - name: Inject QUICv2 Retry-shaped packet into established server connection
+        run: bash security-research/msquic-v2-retry-null-deref/server-side/run-server-scope-e2e.sh
+      - name: Upload server-side scope evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: msquic-server-side-scope-evidence
+          path: msquic-server-scope-results/
+          if-no-files-found: warn
