@@ -1,0 +1,31 @@
+name: PowerShell HTTPS-to-HTTP redirect PoC
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "security-research/powershell-iwr-insecure-redirect/**"
+      - ".github/workflows/powershell-iwr-insecure-redirect.yml"
+jobs:
+  repro:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ["7.5.4", "7.7.0"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install PowerShell
+        shell: bash
+        run: |
+          set -euxo pipefail
+          V="${{ matrix.version }}"
+          mkdir -p "$HOME/pwsh"
+          curl -fL "https://github.com/PowerShell/PowerShell/releases/download/v${V}/powershell-${V}-linux-x64.tar.gz" -o "$HOME/pwsh/pwsh.tar.gz"
+          tar -xzf "$HOME/pwsh/pwsh.tar.gz" -C "$HOME/pwsh"
+          chmod +x "$HOME/pwsh/pwsh"
+          "$HOME/pwsh/pwsh" -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
+      - name: Run loopback PoC
+        run: python security-research/powershell-iwr-insecure-redirect/poc.py "$HOME/pwsh/pwsh"
