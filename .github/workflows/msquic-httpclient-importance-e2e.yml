@@ -1,0 +1,39 @@
+name: MsQuic .NET HttpClient HTTP3 client crash proof
+
+on:
+  push:
+    branches:
+      - security-research/msquic-importance-httpclient
+    paths:
+      - "security-research/msquic-v2-retry-null-deref/httpclient-e2e/**"
+      - ".github/workflows/msquic-httpclient-importance-e2e.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  httpclient-http3-e2e:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install .NET SDK
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.100
+
+      - name: Build official Release MsQuic and pinned .NET runtime
+        run: bash security-research/msquic-v2-retry-null-deref/build-msquic-e2e.sh
+
+      - name: Run standard System.Net.HttpClient HTTP/3 crash reproduction
+        run: bash security-research/msquic-v2-retry-null-deref/httpclient-e2e/run-httpclient-e2e.sh
+
+      - name: Upload crash evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: msquic-httpclient-h3-importance-e2e
+          path: msquic-httpclient-results/
+          if-no-files-found: warn
