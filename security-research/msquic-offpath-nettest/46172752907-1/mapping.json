@@ -1,0 +1,41 @@
+{
+  "peer_host": "cloudflare-quic.com",
+  "peer_ip": "104.18.27.14",
+  "peer_port": 443,
+  "client_public_ip": "13.105.49.133",
+  "client_public_port": 48727,
+  "local_port": 45678,
+  "stun_mappings": [
+    {
+      "name": "google",
+      "stun_peer": "74.125.250.129:19302",
+      "mapped_ip": "13.105.49.133",
+      "mapped_port": 48727
+    },
+    {
+      "name": "sonetel",
+      "stun_peer": "195.201.132.113:3478",
+      "mapped_ip": "13.105.49.133",
+      "mapped_port": 48727
+    },
+    {
+      "name": "aws",
+      "stun_peer": "52.26.251.34:3478",
+      "mapped_ip": "13.105.49.133",
+      "mapped_port": 48727
+    },
+    {
+      "name": "oracle",
+      "stun_peer": "129.153.212.128:3478",
+      "mapped_ip": "13.105.49.133",
+      "mapped_port": 48727
+    },
+    {
+      "name": "hetzner",
+      "stun_peer": "136.243.59.79:3478",
+      "mapped_ip": "13.105.49.133",
+      "mapped_port": 48727
+    }
+  ],
+  "mapping_basis": "same external IP:port observed for five independent STUN peers on the same local UDP port"
+}
