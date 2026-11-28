@@ -2,6 +2,7 @@ name: MsQuic QUICv2 Retry off-path Internet spoof validation
 
 on:
   workflow_dispatch:
+  push:
     branches:
       - security-research/msquic-v2-retry-e2e
     paths:
@@ -99,7 +100,7 @@ jobs:
 
   internet-attacker:
     name: Independent off-path source-spoof sender (runner C)
-    runs-on: ubuntu-24.04
+    runs-on: macos-15-intel
     timeout-minutes: 10
     steps:
       - name: Checkout isolated PoC
@@ -110,15 +111,16 @@ jobs:
             security-research/msquic-v2-retry-null-deref
           sparse-checkout-cone-mode: true
 
-      - name: Install raw-packet capture tools
+      - name: Install Scapy
         run: |
-          sudo apt-get update
-          sudo apt-get install -y python3 tcpdump curl jq
+          python3 -m venv .venv
+          .venv/bin/python -m pip install --upgrade pip
+          .venv/bin/python -m pip install scapy
 
-      - name: Send exactly one spoofed UDP datagram from separate Internet runner
+      - name: Send exactly one spoofed UDP datagram from CAIDA-tested macOS runner
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: bash security-research/msquic-v2-retry-null-deref/internet-offpath-attacker.sh
+        run: sudo -E .venv/bin/python security-research/msquic-v2-retry-null-deref/internet-offpath-attacker-macos.py
 
       - name: Upload attacker packet evidence
         if: always()
