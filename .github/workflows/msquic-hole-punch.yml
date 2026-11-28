@@ -1,0 +1,52 @@
+name: Cross-runner UDP peer reachability
+on:
+  push:
+    branches:
+      - security-research/msquic-v2-retry-e2e
+    paths:
+      - "security-research/msquic-v2-retry-null-deref/hole-punch-*.py"
+      - "security-research/msquic-v2-retry-null-deref/nettest-coord.py"
+      - ".github/workflows/msquic-hole-punch.yml"
+permissions:
+  contents: write
+jobs:
+  target:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install tcpdump
+        run: sudo apt-get update && sudo apt-get install -y tcpdump
+      - name: Capture target UDP port
+        run: sudo tcpdump -U -ni any "udp and dst port 45679" -w hole-punch-target.pcap >/tmp/hole-punch-tcpdump.log 2>&1 &
+      - name: Probe peer public UDP mappings
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          LOCAL_PORT: "45679"
+        run: python3 security-research/msquic-v2-retry-null-deref/hole-punch-target.py
+      - name: Upload target evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hole-punch-target
+          path: |
+            hole-punch-results/
+            hole-punch-target.pcap
+          if-no-files-found: warn
+  peer:
+    runs-on: macos-15-intel
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run UDP peer and publish mappings
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          LOCAL_PORT: "45680"
+        run: python3 security-research/msquic-v2-retry-null-deref/hole-punch-peer.py
+      - name: Upload peer evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hole-punch-peer
+          path: hole-punch-results/
+          if-no-files-found: warn
