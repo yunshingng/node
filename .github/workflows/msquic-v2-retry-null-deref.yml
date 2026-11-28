@@ -2,12 +2,6 @@ name: MsQuic QUICv2 Retry off-path Internet spoof validation
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - security-research/msquic-v2-retry-e2e
-    paths:
-      - "security-research/msquic-v2-retry-null-deref/**"
-      - ".github/workflows/msquic-v2-retry-null-deref.yml"
 
 permissions:
   contents: write
