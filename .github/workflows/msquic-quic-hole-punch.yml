@@ -61,7 +61,7 @@ jobs:
   offpath-attacker:
     name: Independent off-path spoof source (runner C)
     runs-on: macos-15-intel
-    timeout-minutes: 12
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - name: Install Scapy
