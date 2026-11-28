@@ -6,6 +6,7 @@ on:
       - security-research/msquic-importance-httpclient
     paths:
       - "security-research/msquic-v2-retry-null-deref/httpclient-e2e/**"
+      - "security-research/msquic-v2-retry-null-deref/MsQuicRetryE2E.csproj"
       - ".github/workflows/msquic-httpclient-importance-e2e.yml"
 
 permissions:
