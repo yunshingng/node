@@ -1,0 +1,40 @@
+{
+  "run_id": "46170356114",
+  "local_port": 45680,
+  "public_ip_from_ipify": "13.105.49.234",
+  "mappings": [
+    {
+      "name": "google",
+      "stun_peer": "74.125.250.129:19302",
+      "mapped_ip": "13.105.49.234",
+      "mapped_port": 38915
+    },
+    {
+      "name": "sonetel",
+      "stun_peer": "195.201.132.113:3478",
+      "mapped_ip": "13.105.49.234",
+      "mapped_port": 38915
+    },
+    {
+      "name": "aws",
+      "stun_peer": "52.26.251.34:3478",
+      "mapped_ip": "13.105.49.234",
+      "mapped_port": 38915
+    },
+    {
+      "name": "oracle",
+      "stun_peer": "129.153.212.128:3478",
+      "mapped_ip": "13.105.49.234",
+      "mapped_port": 38915
+    },
+    {
+      "name": "hetzner",
+      "stun_peer": "136.243.59.79:3478",
+      "mapped_ip": "13.105.49.234",
+      "mapped_port": 38915
+    }
+  ],
+  "unique_mapped_endpoints": [
+    "13.105.49.234:38915"
+  ]
+}
