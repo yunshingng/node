@@ -1,0 +1,27 @@
+name: Public QUIC peer tuple discovery
+on:
+  push:
+    branches:
+      - security-research/msquic-v2-retry-e2e
+    paths:
+      - "security-research/msquic-v2-retry-null-deref/public-quic-discovery.py"
+      - ".github/workflows/msquic-public-quic-discovery.yml"
+jobs:
+  discover:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Playwright and Chromium
+        run: |
+          python3 -m pip install --user playwright
+          python3 -m playwright install --with-deps chromium
+      - name: Connect to public QUIC echo and inspect diagnostics
+        run: python3 security-research/msquic-v2-retry-null-deref/public-quic-discovery.py
+      - name: Upload discovery evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: public-quic-discovery
+          path: public-quic-discovery/
+          if-no-files-found: warn
