@@ -139,83 +139,6 @@ jobs:
           root_sql mariadb-node1 "SELECT VERSION(), @@version_comment; SHOW GLOBAL STATUS LIKE 'wsrep_cluster_size'; SHOW GLOBAL STATUS LIKE 'wsrep_local_state_comment';"
           root_sql mariadb-node2 "SHOW GLOBAL STATUS LIKE 'wsrep_cluster_size'; SHOW GLOBAL STATUS LIKE 'wsrep_local_state_comment';"
 
-          echo "Creating source table, destination placeholder, attacker and reader grants..."
-          root_sql mariadb-node1 "
-            CREATE DATABASE d1;
-            CREATE TABLE d1.src (
-              id INT PRIMARY KEY,
-              secret VARCHAR(100)
-            ) ENGINE=InnoDB;
-            INSERT INTO d1.src VALUES (1, 'GALERA_RENAME_ACL_SECRET_7f4b9a');
-            CREATE TABLE d1.dst (
-              id INT PRIMARY KEY,
-              placeholder_value INT
-            ) ENGINE=InnoDB;
-            CREATE USER 'attacker'@'%' IDENTIFIED BY '$ATTACKER_PASSWORD';
-            CREATE USER 'reader'@'%' IDENTIFIED BY '$READER_PASSWORD';
-            GRANT ALTER, DROP ON d1.src TO 'attacker'@'%';
-            GRANT SELECT ON d1.dst TO 'reader'@'%';
-            DROP TABLE d1.dst;
-          "
-
-          echo "Verifying grants replicated to node 2 and the placeholder was dropped..."
-          ACL_COUNT="$(root_sql mariadb-node2 "SELECT COUNT(*) FROM mysql.tables_priv WHERE Db='d1' AND Table_name='dst' AND User='reader' AND Table_priv LIKE '%Select%'")"
-          DST_BEFORE="$(root_sql mariadb-node2 "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='d1' AND table_name='dst'")"
-          [ "$ACL_COUNT" = "1" ] || fail "reader destination-name SELECT grant did not survive/replicate (count=$ACL_COUNT)"
-          [ "$DST_BEFORE" = "0" ] || fail "destination placeholder still exists on node 2 (count=$DST_BEFORE)"
-
-          echo "Checking reader cannot access the source or nonexistent destination before attack..."
-          set +e
-          READER_SRC_OUT="$(app_sql mariadb-node2 reader "$READER_PASSWORD" "SELECT secret FROM d1.src" 2>&1)"
-          READER_SRC_RC=$?
-          READER_DST_OUT="$(app_sql mariadb-node2 reader "$READER_PASSWORD" "SELECT secret FROM d1.dst" 2>&1)"
-          READER_DST_RC=$?
-          set -e
-          printf '%s\n' "$READER_SRC_OUT"
-          printf '%s\n' "$READER_DST_OUT"
-          [ "$READER_SRC_RC" -ne 0 ] && echo "$READER_SRC_OUT" | grep -Eq 'ERROR 1142|ERROR 1143' || fail "reader unexpectedly accessed d1.src or failed for an unexpected reason"
-          [ "$READER_DST_RC" -ne 0 ] && echo "$READER_DST_OUT" | grep -q 'ERROR 1146' || fail "d1.dst should be absent before attack"
-
-          echo "Executing the unprivileged ALTER TABLE RENAME on node 1..."
-          set +e
-          ATTACK_OUT="$(app_sql mariadb-node1 attacker "$ATTACKER_PASSWORD" "ALTER TABLE d1.src RENAME TO d1.dst" 2>&1)"
-          ATTACK_RC=$?
-          set -e
-          printf '%s\n' "$ATTACK_OUT"
-          [ "$ATTACK_RC" -ne 0 ] || fail "attacker's ALTER succeeded locally; expected destination INSERT/CREATE denial"
-          echo "$ATTACK_OUT" | grep -q 'ERROR 1142' || fail "attacker failed, but not with ER_TABLEACCESS_DENIED_ERROR (1142)"
-
-          echo "Polling node 2 for a possibly-applied TOI rename..."
-          REMOTE_RENAME=0
-          for i in $(seq 1 90); do
-            DST_COUNT="$(root_sql mariadb-node2 "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='d1' AND table_name='dst'")"
-            SRC_COUNT="$(root_sql mariadb-node2 "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='d1' AND table_name='src'")"
-            if [ "$DST_COUNT" = "1" ] && [ "$SRC_COUNT" = "0" ]; then
-              REMOTE_RENAME=1
-              break
-            fi
-            sleep 2
-          done
-
-          SRC1="$(root_sql mariadb-node1 "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='d1' AND table_name='src'")"
-          DST1="$(root_sql mariadb-node1 "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='d1' AND table_name='dst'")"
-          SRC2="$(root_sql mariadb-node2 "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='d1' AND table_name='src'")"
-          DST2="$(root_sql mariadb-node2 "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='d1' AND table_name='dst'")"
-
-          echo "NODE1_src=$SRC1 NODE1_dst=$DST1 NODE2_src=$SRC2 NODE2_dst=$DST2"
-          [ "$SRC1" = "1" ] && [ "$DST1" = "0" ] || fail "node 1 did not retain src without dst after local denial"
-          [ "$REMOTE_RENAME" = "1" ] && [ "$SRC2" = "0" ] && [ "$DST2" = "1" ] || fail "node 2 did not apply the rename after node 1 denied it"
-
-          echo "Checking whether reader's old destination-name grant exposes the source secret..."
-          SECRET="$(app_sql mariadb-node2 reader "$READER_PASSWORD" "SELECT secret FROM d1.dst WHERE id=1")"
-          echo "READER_READBACK=$SECRET"
-          [ "$SECRET" = "GALERA_RENAME_ACL_SECRET_7f4b9a" ] || fail "reader could not retrieve the original source secret via d1.dst"
-
-          echo "REPRO_RESULT=FULL_REPRODUCED"
-          echo "CONFIRMED: node 1 returned ER_TABLEACCESS_DENIED_ERROR and retained src;"
-          echo "CONFIRMED: node 2 renamed src to dst through Galera TOI;"
-          echo "CONFIRMED: reader used the pre-existing d1.dst SELECT grant to read the source secret."
-
           echo "Starting ALTER EVENT cross-database TOI authorization-ordering probe..."
           EV_RUN_ID="$(date +%Y%m%d%H%M%S)_$"
           EV_SRC_DB="ev_toi_src_${EV_RUN_ID}"
@@ -319,6 +242,85 @@ jobs:
           echo "ALTER_EVENT_TEST_DATABASES=${EV_SRC_DB},${EV_DST_DB}"
           echo "ALTER_EVENT_TEST_ACCOUNT=${EV_ATTACKER}"
           echo "ALTER_EVENT_TEST_COMPLETE=1"
+
+          echo "Creating source table, destination placeholder, attacker and reader grants..."
+          root_sql mariadb-node1 "
+            CREATE DATABASE d1;
+            CREATE TABLE d1.src (
+              id INT PRIMARY KEY,
+              secret VARCHAR(100)
+            ) ENGINE=InnoDB;
+            INSERT INTO d1.src VALUES (1, 'GALERA_RENAME_ACL_SECRET_7f4b9a');
+            CREATE TABLE d1.dst (
+              id INT PRIMARY KEY,
+              placeholder_value INT
+            ) ENGINE=InnoDB;
+            CREATE USER 'attacker'@'%' IDENTIFIED BY '$ATTACKER_PASSWORD';
+            CREATE USER 'reader'@'%' IDENTIFIED BY '$READER_PASSWORD';
+            GRANT ALTER, DROP ON d1.src TO 'attacker'@'%';
+            GRANT SELECT ON d1.dst TO 'reader'@'%';
+            DROP TABLE d1.dst;
+          "
+
+          echo "Verifying grants replicated to node 2 and the placeholder was dropped..."
+          ACL_COUNT="$(root_sql mariadb-node2 "SELECT COUNT(*) FROM mysql.tables_priv WHERE Db='d1' AND Table_name='dst' AND User='reader' AND Table_priv LIKE '%Select%'")"
+          DST_BEFORE="$(root_sql mariadb-node2 "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='d1' AND table_name='dst'")"
+          [ "$ACL_COUNT" = "1" ] || fail "reader destination-name SELECT grant did not survive/replicate (count=$ACL_COUNT)"
+          [ "$DST_BEFORE" = "0" ] || fail "destination placeholder still exists on node 2 (count=$DST_BEFORE)"
+
+          echo "Checking reader cannot access the source or nonexistent destination before attack..."
+          set +e
+          READER_SRC_OUT="$(app_sql mariadb-node2 reader "$READER_PASSWORD" "SELECT secret FROM d1.src" 2>&1)"
+          READER_SRC_RC=$?
+          READER_DST_OUT="$(app_sql mariadb-node2 reader "$READER_PASSWORD" "SELECT secret FROM d1.dst" 2>&1)"
+          READER_DST_RC=$?
+          set -e
+          printf '%s\n' "$READER_SRC_OUT"
+          printf '%s\n' "$READER_DST_OUT"
+          [ "$READER_SRC_RC" -ne 0 ] && echo "$READER_SRC_OUT" | grep -Eq 'ERROR 1142|ERROR 1143' || fail "reader unexpectedly accessed d1.src or failed for an unexpected reason"
+          [ "$READER_DST_RC" -ne 0 ] && echo "$READER_DST_OUT" | grep -q 'ERROR 1146' || fail "d1.dst should be absent before attack"
+
+          echo "Executing the unprivileged ALTER TABLE RENAME on node 1..."
+          set +e
+          ATTACK_OUT="$(app_sql mariadb-node1 attacker "$ATTACKER_PASSWORD" "ALTER TABLE d1.src RENAME TO d1.dst" 2>&1)"
+          ATTACK_RC=$?
+          set -e
+          printf '%s\n' "$ATTACK_OUT"
+          [ "$ATTACK_RC" -ne 0 ] || fail "attacker's ALTER succeeded locally; expected destination INSERT/CREATE denial"
+          echo "$ATTACK_OUT" | grep -q 'ERROR 1142' || fail "attacker failed, but not with ER_TABLEACCESS_DENIED_ERROR (1142)"
+
+          echo "Polling node 2 for a possibly-applied TOI rename..."
+          REMOTE_RENAME=0
+          for i in $(seq 1 90); do
+            DST_COUNT="$(root_sql mariadb-node2 "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='d1' AND table_name='dst'")"
+            SRC_COUNT="$(root_sql mariadb-node2 "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='d1' AND table_name='src'")"
+            if [ "$DST_COUNT" = "1" ] && [ "$SRC_COUNT" = "0" ]; then
+              REMOTE_RENAME=1
+              break
+            fi
+            sleep 2
+          done
+
+          SRC1="$(root_sql mariadb-node1 "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='d1' AND table_name='src'")"
+          DST1="$(root_sql mariadb-node1 "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='d1' AND table_name='dst'")"
+          SRC2="$(root_sql mariadb-node2 "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='d1' AND table_name='src'")"
+          DST2="$(root_sql mariadb-node2 "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='d1' AND table_name='dst'")"
+
+          echo "NODE1_src=$SRC1 NODE1_dst=$DST1 NODE2_src=$SRC2 NODE2_dst=$DST2"
+          [ "$SRC1" = "1" ] && [ "$DST1" = "0" ] || fail "node 1 did not retain src without dst after local denial"
+          [ "$REMOTE_RENAME" = "1" ] && [ "$SRC2" = "0" ] && [ "$DST2" = "1" ] || fail "node 2 did not apply the rename after node 1 denied it"
+
+          echo "Checking whether reader's old destination-name grant exposes the source secret..."
+          SECRET="$(app_sql mariadb-node2 reader "$READER_PASSWORD" "SELECT secret FROM d1.dst WHERE id=1")"
+          echo "READER_READBACK=$SECRET"
+          [ "$SECRET" = "GALERA_RENAME_ACL_SECRET_7f4b9a" ] || fail "reader could not retrieve the original source secret via d1.dst"
+
+          echo "REPRO_RESULT=FULL_REPRODUCED"
+          echo "CONFIRMED: node 1 returned ER_TABLEACCESS_DENIED_ERROR and retained src;"
+          echo "CONFIRMED: node 2 renamed src to dst through Galera TOI;"
+          echo "CONFIRMED: reader used the pre-existing d1.dst SELECT grant to read the source secret."
+
+
       - name: Capture node logs
         if: always()
         shell: bash
