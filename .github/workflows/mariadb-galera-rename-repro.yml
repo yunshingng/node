@@ -248,7 +248,9 @@ jobs:
 
           echo "ALTER EVENT attacker grants (source only):"
           root_sql mariadb-node1 "SELECT Db,Event_priv FROM mysql.db WHERE User='${EV_ATTACKER}' AND Host='%' ORDER BY Db"
+          EV_SOURCE_GRANT="$(root_sql mariadb-node1 "SELECT COUNT(*) FROM mysql.db WHERE User='${EV_ATTACKER}' AND Host='%' AND Db='${EV_SRC_DB}' AND Event_priv='Y'")"
           EV_DEST_GRANT="$(root_sql mariadb-node1 "SELECT COUNT(*) FROM mysql.db WHERE User='${EV_ATTACKER}' AND Host='%' AND Db='${EV_DST_DB}' AND Event_priv='Y'")"
+          [ "$EV_SOURCE_GRANT" = "1" ] || fail "ALTER EVENT attacker is missing the required source EVENT privilege"
           [ "$EV_DEST_GRANT" = "0" ] || fail "ALTER EVENT attacker unexpectedly has destination EVENT privilege"
 
           echo "ALTER EVENT BEFORE state:"
@@ -261,6 +263,7 @@ jobs:
           set -e
           printf 'ALTER_EVENT_ATTACK_EXIT=%s\n%s\n' "$EV_ATTACK_RC" "$EV_ATTACK_OUT"
           [ "$EV_ATTACK_RC" -ne 0 ] || fail "ALTER EVENT without destination EVENT privilege unexpectedly succeeded on Node 1"
+          echo "$EV_ATTACK_OUT" | grep -q 'ERROR 1044' || fail "ALTER EVENT failed for a reason other than destination database access denial (expected ERROR 1044)"
 
           EV_NODE2_SRC=0
           EV_NODE2_DST=0
