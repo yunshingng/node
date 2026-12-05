@@ -215,6 +215,107 @@ jobs:
           echo "CONFIRMED: node 1 returned ER_TABLEACCESS_DENIED_ERROR and retained src;"
           echo "CONFIRMED: node 2 renamed src to dst through Galera TOI;"
           echo "CONFIRMED: reader used the pre-existing d1.dst SELECT grant to read the source secret."
+
+          echo "Starting ALTER EVENT cross-database TOI authorization-ordering probe..."
+          EV_RUN_ID="$(date +%Y%m%d%H%M%S)_$"
+          EV_SRC_DB="ev_toi_src_${EV_RUN_ID}"
+          EV_DST_DB="ev_toi_dst_${EV_RUN_ID}"
+          EV_ATTACKER="ev_toi_attacker_${EV_RUN_ID}"
+          EV_PASSWORD="EventTOI_Attacker_2026!"
+          EV_NAME="event_acl_order_probe"
+          EV_CONTROL="event_acl_order_control"
+
+          # Keep test events disabled; no event body will execute.
+          root_sql mariadb-node1 "SET GLOBAL event_scheduler=OFF"
+          root_sql mariadb-node2 "SET GLOBAL event_scheduler=OFF"
+          root_sql mariadb-node1 "
+            CREATE DATABASE ${EV_SRC_DB};
+            CREATE DATABASE ${EV_DST_DB};
+            CREATE EVENT ${EV_SRC_DB}.${EV_NAME}
+              ON SCHEDULE AT '2099-01-01 00:00:00'
+              DISABLE DO SET @event_toi_probe=1;
+            CREATE USER '${EV_ATTACKER}'@'%' IDENTIFIED BY '${EV_PASSWORD}';
+            GRANT EVENT ON ${EV_SRC_DB}.* TO '${EV_ATTACKER}'@'%';
+          "
+
+          EV_SOURCE_REPLICATED=0
+          for i in $(seq 1 60); do
+            EV_SOURCE_COUNT="$(root_sql mariadb-node2 "SELECT COUNT(*) FROM mysql.event WHERE db='${EV_SRC_DB}' AND name='${EV_NAME}'")"
+            if [ "$EV_SOURCE_COUNT" = "1" ]; then EV_SOURCE_REPLICATED=1; break; fi
+            sleep 1
+          done
+          [ "$EV_SOURCE_REPLICATED" = "1" ] || fail "ALTER EVENT probe source event did not replicate"
+
+          echo "ALTER EVENT attacker grants (source only):"
+          root_sql mariadb-node1 "SELECT Db,Event_priv FROM mysql.db WHERE User='${EV_ATTACKER}' AND Host='%' ORDER BY Db"
+          EV_DEST_GRANT="$(root_sql mariadb-node1 "SELECT COUNT(*) FROM mysql.db WHERE User='${EV_ATTACKER}' AND Host='%' AND Db='${EV_DST_DB}' AND Event_priv='Y'")"
+          [ "$EV_DEST_GRANT" = "0" ] || fail "ALTER EVENT attacker unexpectedly has destination EVENT privilege"
+
+          echo "ALTER EVENT BEFORE state:"
+          root_sql mariadb-node1 "SELECT db,name,definer,status,originator FROM mysql.event WHERE name IN ('${EV_NAME}','${EV_CONTROL}') ORDER BY db,name"
+          root_sql mariadb-node2 "SELECT db,name,definer,status,originator FROM mysql.event WHERE name IN ('${EV_NAME}','${EV_CONTROL}') ORDER BY db,name"
+
+          set +e
+          EV_ATTACK_OUT="$(app_sql mariadb-node1 "${EV_ATTACKER}" "${EV_PASSWORD}" "ALTER EVENT ${EV_SRC_DB}.${EV_NAME} RENAME TO ${EV_DST_DB}.${EV_NAME}" 2>&1)"
+          EV_ATTACK_RC=$?
+          set -e
+          printf 'ALTER_EVENT_ATTACK_EXIT=%s\n%s\n' "$EV_ATTACK_RC" "$EV_ATTACK_OUT"
+          [ "$EV_ATTACK_RC" -ne 0 ] || fail "ALTER EVENT without destination EVENT privilege unexpectedly succeeded on Node 1"
+
+          EV_NODE2_SRC=0
+          EV_NODE2_DST=0
+          for i in $(seq 1 60); do
+            EV_NODE2_SRC="$(root_sql mariadb-node2 "SELECT COUNT(*) FROM mysql.event WHERE db='${EV_SRC_DB}' AND name='${EV_NAME}'")"
+            EV_NODE2_DST="$(root_sql mariadb-node2 "SELECT COUNT(*) FROM mysql.event WHERE db='${EV_DST_DB}' AND name='${EV_NAME}'")"
+            if [ "$EV_NODE2_SRC" = "0" ] && [ "$EV_NODE2_DST" = "1" ]; then break; fi
+            sleep 1
+          done
+          EV_NODE1_SRC="$(root_sql mariadb-node1 "SELECT COUNT(*) FROM mysql.event WHERE db='${EV_SRC_DB}' AND name='${EV_NAME}'")"
+          EV_NODE1_DST="$(root_sql mariadb-node1 "SELECT COUNT(*) FROM mysql.event WHERE db='${EV_DST_DB}' AND name='${EV_NAME}'")"
+          EV_NODE2_SRC="$(root_sql mariadb-node2 "SELECT COUNT(*) FROM mysql.event WHERE db='${EV_SRC_DB}' AND name='${EV_NAME}'")"
+          EV_NODE2_DST="$(root_sql mariadb-node2 "SELECT COUNT(*) FROM mysql.event WHERE db='${EV_DST_DB}' AND name='${EV_NAME}'")"
+
+          echo "ALTER_EVENT_NODE1_src=$EV_NODE1_SRC dst=$EV_NODE1_DST"
+          echo "ALTER_EVENT_NODE2_src=$EV_NODE2_SRC dst=$EV_NODE2_DST"
+          echo "ALTER EVENT AFTER state:"
+          root_sql mariadb-node1 "SELECT db,name,definer,status,originator FROM mysql.event WHERE name='$EV_NAME' ORDER BY db"
+          root_sql mariadb-node2 "SELECT db,name,definer,status,originator FROM mysql.event WHERE name='$EV_NAME' ORDER BY db"
+
+          if [ "$EV_NODE1_SRC" = "1" ] && [ "$EV_NODE1_DST" = "0" ] && [ "$EV_NODE2_SRC" = "0" ] && [ "$EV_NODE2_DST" = "1" ]; then
+            echo "ALTER_EVENT_NEGATIVE_ACL=REPRODUCED"
+          elif [ "$EV_NODE1_SRC" = "1" ] && [ "$EV_NODE1_DST" = "0" ] && [ "$EV_NODE2_SRC" = "1" ] && [ "$EV_NODE2_DST" = "0" ]; then
+            echo "ALTER_EVENT_NEGATIVE_ACL=NOT_REPRODUCED"
+          else
+            fail "ALTER EVENT test produced partial or unexpected metadata state"
+          fi
+
+          # Positive control: once EVENT is granted on both DBs, the same
+          # cross-database rename must succeed and converge on both nodes.
+          root_sql mariadb-node1 "
+            GRANT EVENT ON ${EV_DST_DB}.* TO '${EV_ATTACKER}'@'%';
+            CREATE EVENT ${EV_SRC_DB}.${EV_CONTROL}
+              ON SCHEDULE AT '2099-01-01 00:00:00'
+              DISABLE DO SET @event_toi_control=1;
+          "
+          EV_CONTROL_SOURCE=0
+          for i in $(seq 1 60); do
+            EV_CONTROL_SOURCE="$(root_sql mariadb-node2 "SELECT COUNT(*) FROM mysql.event WHERE db='${EV_SRC_DB}' AND name='${EV_CONTROL}'")"
+            [ "$EV_CONTROL_SOURCE" = "1" ] && break
+            sleep 1
+          done
+          [ "$EV_CONTROL_SOURCE" = "1" ] || fail "ALTER EVENT positive-control source did not replicate"
+          EV_CONTROL_OUT="$(app_sql mariadb-node1 "${EV_ATTACKER}" "${EV_PASSWORD}" "ALTER EVENT ${EV_SRC_DB}.${EV_CONTROL} RENAME TO ${EV_DST_DB}.${EV_CONTROL}" 2>&1)" || fail "authorized ALTER EVENT positive control failed: ${EV_CONTROL_OUT}"
+          for i in $(seq 1 60); do
+            EV_CONTROL_NODE1="$(root_sql mariadb-node1 "SELECT COUNT(*) FROM mysql.event WHERE db='${EV_DST_DB}' AND name='${EV_CONTROL}'")"
+            EV_CONTROL_NODE2="$(root_sql mariadb-node2 "SELECT COUNT(*) FROM mysql.event WHERE db='${EV_DST_DB}' AND name='${EV_CONTROL}'")"
+            [ "$EV_CONTROL_NODE1" = "1" ] && [ "$EV_CONTROL_NODE2" = "1" ] && break
+            sleep 1
+          done
+          [ "$EV_CONTROL_NODE1" = "1" ] && [ "$EV_CONTROL_NODE2" = "1" ] || fail "ALTER EVENT authorized positive control did not converge"
+          echo "ALTER_EVENT_POSITIVE_CONTROL=PASS"
+          echo "ALTER_EVENT_TEST_DATABASES=${EV_SRC_DB},${EV_DST_DB}"
+          echo "ALTER_EVENT_TEST_ACCOUNT=${EV_ATTACKER}"
+          echo "ALTER_EVENT_TEST_COMPLETE=1"
       - name: Capture node logs
         if: always()
         shell: bash
