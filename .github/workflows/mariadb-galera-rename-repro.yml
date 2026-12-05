@@ -140,7 +140,7 @@ jobs:
           root_sql mariadb-node2 "SHOW GLOBAL STATUS LIKE 'wsrep_cluster_size'; SHOW GLOBAL STATUS LIKE 'wsrep_local_state_comment';"
 
           echo "Starting ALTER EVENT cross-database TOI authorization-ordering probe..."
-          EV_RUN_ID="$(date +%Y%m%d%H%M%S)_$"
+          EV_RUN_ID="$(date +%Y%m%d%H%M%S)"
           EV_SRC_DB="ev_toi_src_${EV_RUN_ID}"
           EV_DST_DB="ev_toi_dst_${EV_RUN_ID}"
           EV_ATTACKER="ev_toi_attacker_${EV_RUN_ID}"
