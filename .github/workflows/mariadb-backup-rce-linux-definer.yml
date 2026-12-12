@@ -34,7 +34,7 @@ jobs:
       - name: Probe Linux shell quoting through EXECUTE-only DEFINER
         shell: bash
         run: |
-          cat > mariadb/bld/mysql-test/suite/backup/backup_linux_definer_shell_quote.test <<'EOF'
+          cat > mariadb/bld/mysql-test/main/backup_linux_definer_shell_quote.test <<'EOF'
           --disable_query_log
           --disable_result_log
           DROP PROCEDURE IF EXISTS test.backup_proxy;
@@ -62,11 +62,11 @@ jobs:
           DROP USER 'backup_low'@'localhost';
           DROP USER 'backup_admin'@'localhost';
           EOF
-          : > mariadb/bld/mysql-test/suite/backup/backup_linux_definer_shell_quote.result
+          : > mariadb/bld/mysql-test/main/backup_linux_definer_shell_quote.result
           rm -f "$RUNNER_TEMP/maria-linux-rce-marker.txt"
           cd mariadb
           set +e
-          perl bld/mysql-test/mysql-test-run.pl --parallel=1 --suite=backup backup_linux_definer_shell_quote
+          perl bld/mysql-test/mysql-test-run.pl --parallel=1 --suite=main backup_linux_definer_shell_quote
           mtr_status=$?
           set -e
           printf 'mtr_exit_code=%s\n' "$mtr_status" | tee "$RUNNER_TEMP/maria-linux-mtr-status.txt"
