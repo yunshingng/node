@@ -69,18 +69,20 @@ jobs:
       - name: Run restricted-account BACKUP SERVER probe
         shell: pwsh
         run: |
-          $marker = Join-Path $env:TEMP 'maria-rce-proof.txt'
-          Remove-Item -LiteralPath $marker -Force -ErrorAction SilentlyContinue
+          $markerDirs = @($env:TEMP, $env:RUNNER_TEMP, $env:GITHUB_WORKSPACE, 'C:\Windows\Temp') | Select-Object -Unique
+          foreach ($dir in $markerDirs) {
+            $candidate = Join-Path $dir 'maria-rce-proof.txt'
+            Remove-Item -LiteralPath $candidate -Force -ErrorAction SilentlyContinue
+          }
 
           $test = @'
-          --source include/have_innodb.inc
           --disable_query_log
           --disable_result_log
           DROP USER IF EXISTS 'backup_rce'@'localhost';
           CREATE USER 'backup_rce'@'localhost' IDENTIFIED BY 'marker-pass';
           GRANT RELOAD, SELECT ON *.* TO 'backup_rce'@'localhost';
           --connect probe,localhost,backup_rce,marker-pass,test
-          BACKUP SERVER WITH 'no-helper&pushd %TEMP%&whoami>maria-rce-proof.txt&popd&more>NUL&rem' OPTIONS CONCURRENT=1;
+          BACKUP SERVER WITH 'no-helper&pushd %TEMP%&whoami>maria-rce-proof.txt&popd&exit' OPTIONS CONCURRENT=1;
           --disconnect probe
           --connection default
           DROP USER 'backup_rce'@'localhost';
@@ -88,37 +90,43 @@ jobs:
           --enable_query_log
           '@
 
-          $sourceSuite = Join-Path $env:GITHUB_WORKSPACE 'mariadb\mysql-test\suite\backup'
-          $buildSuite = Join-Path $env:GITHUB_WORKSPACE 'mariadb\bld\mysql-test\suite\backup'
-          $written = $false
-          foreach ($dir in @($sourceSuite, $buildSuite)) {
-            if (Test-Path -LiteralPath $dir) {
-              [System.IO.File]::WriteAllText((Join-Path $dir 'backup_win_rce_marker.test'), $test)
-              [System.IO.File]::WriteAllText((Join-Path $dir 'backup_win_rce_marker.result'), '')
-              $written = $true
-            }
-          }
-          if (-not $written) { throw 'Could not locate MariaDB MTR backup suite directory.' }
+          $suite = Join-Path $env:GITHUB_WORKSPACE 'mariadb\mysql-test\suite\backup'
+          [System.IO.File]::WriteAllText((Join-Path $suite 'backup_win_rce_marker.test'), $test)
+          [System.IO.File]::WriteAllText((Join-Path $suite 'backup_win_rce_marker.result'), '')
 
           $env:PATH = "C:\Strawberry\perl\bin;$env:PATH;C:\Program Files (x86)\Windows Kits\10\Debuggers\x64"
+          $env:MTR_TESTCASE_TIMEOUT = '2'
           Set-Location "$env:GITHUB_WORKSPACE\mariadb"
           perl bld\mysql-test\mysql-test-run.pl --parallel=1 --suite=backup backup_win_rce_marker
-          if ($LASTEXITCODE -ne 0) { throw "MTR probe failed: $LASTEXITCODE" }
+          $mtrExit = $LASTEXITCODE
+          "mtr_exit_code=$mtrExit" | Set-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'mtr-result.txt')
+          if ($mtrExit -ne 0) {
+            Write-Warning "MTR returned $mtrExit; marker verification will determine whether the command executed."
+          }
 
       - name: Verify the OS identity marker
         shell: pwsh
         run: |
-          $marker = Join-Path $env:TEMP 'maria-rce-proof.txt'
-          if (-not (Test-Path -LiteralPath $marker)) {
-            throw "No marker file found at $marker; no RCE proof."
+          $markerDirs = @($env:TEMP, $env:RUNNER_TEMP, $env:GITHUB_WORKSPACE, 'C:\Windows\Temp') | Select-Object -Unique
+          $marker = $null
+          foreach ($dir in $markerDirs) {
+            $candidate = Join-Path $dir 'maria-rce-proof.txt'
+            if (Test-Path -LiteralPath $candidate) {
+              $marker = $candidate
+              break
+            }
+          }
+          if (-not $marker) {
+            throw 'No whoami marker was found in the runner temp, workspace, or Windows temp directories; RCE not confirmed.'
           }
 
           $identity = (Get-Content -LiteralPath $marker -Raw).Trim()
           if ([string]::IsNullOrWhiteSpace($identity)) {
-            throw 'Marker file exists but contains no OS identity.'
+            throw "Marker file exists but contains no OS identity: $marker"
           }
 
-          $evidence = Join-Path $env:TEMP 'mariadb-backup-rce-evidence.txt'
+          Copy-Item -LiteralPath $marker -Destination (Join-Path $env:RUNNER_TEMP 'maria-rce-proof.txt') -Force
+          $evidence = Join-Path $env:RUNNER_TEMP 'mariadb-backup-rce-evidence.txt'
           @(
             'result=PASS'
             'source_repository=MariaDB/server'
@@ -128,12 +136,11 @@ jobs:
             "marker_path=$marker"
             "server_process_identity=$identity"
           ) | Set-Content -LiteralPath $evidence
-
           Get-Content -LiteralPath $evidence
           "## MariaDB BACKUP SERVER Windows E2E" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
           Get-Content -LiteralPath $evidence | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
 
-      - name: Upload E2E evidence
+      - name: Upload E2E evidence and MTR diagnostics
         if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -141,5 +148,8 @@ jobs:
           path: |
             ${{ runner.temp }}\maria-rce-proof.txt
             ${{ runner.temp }}\mariadb-backup-rce-evidence.txt
+            ${{ runner.temp }}\mtr-result.txt
+            ${{ github.workspace }}\mariadb\bld\mysql-test\var\log\backup_win_rce_marker.log
+            ${{ github.workspace }}\mariadb\bld\mysql-test\var\log\mysqld.1.err
           if-no-files-found: warn
           retention-days: 7
