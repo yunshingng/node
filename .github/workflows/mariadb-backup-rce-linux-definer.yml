@@ -1,0 +1,106 @@
+name: MariaDB BACKUP SERVER Linux DEFINER verification
+
+on:
+  push:
+    branches:
+      - security-research/mariadb-backup-rce-win-definer
+
+permissions:
+  contents: read
+
+jobs:
+  linux-definer-check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake ninja-build bison libssl-dev libncurses-dev libaio-dev libxml2-dev liblz4-dev libzstd-dev libreadline-dev libpam0g-dev libcurl4-openssl-dev libpcre2-dev libevent-dev perl libnuma-dev
+
+      - name: Checkout pinned MariaDB source
+        uses: actions/checkout@v6
+        with:
+          repository: MariaDB/server
+          ref: 1ef842e9c38418755d751d963eda6b2fa56cf4b5
+          path: mariadb
+          fetch-depth: 1
+
+      - name: Build MariaDB
+        run: |
+          cmake -S mariadb -B mariadb/bld -G Ninja -DWITH_SSL=system -DPLUGIN_COLUMNSTORE=NO -DPLUGIN_CONNECT=NO -DPLUGIN_MROONGA=NO -DPLUGIN_OQGRAPH=NO -DPLUGIN_ROCKSDB=NO -DPLUGIN_SPIDER=NO -DPLUGIN_SPHINX=NO
+          cmake --build mariadb/bld --parallel 2
+
+      - name: Probe Linux shell quoting through EXECUTE-only DEFINER
+        shell: bash
+        run: |
+          cat > mariadb/bld/mysql-test/suite/backup/backup_linux_definer_shell_quote.test <<'EOF'
+          --disable_query_log
+          --disable_result_log
+          DROP PROCEDURE IF EXISTS test.backup_proxy;
+          DROP USER IF EXISTS 'backup_low'@'localhost';
+          DROP USER IF EXISTS 'backup_admin'@'localhost';
+          CREATE USER 'backup_admin'@'localhost' IDENTIFIED BY 'definer-pass';
+          GRANT RELOAD, SELECT ON *.* TO 'backup_admin'@'localhost';
+          CREATE USER 'backup_low'@'localhost' IDENTIFIED BY 'low-pass';
+          delimiter |;
+          CREATE DEFINER='backup_admin'@'localhost'
+          PROCEDURE test.backup_proxy(IN helper VARCHAR(512))
+          SQL SECURITY DEFINER
+          BEGIN
+            EXECUTE IMMEDIATE CONCAT('BACKUP SERVER WITH ', QUOTE(helper));
+          END|
+          delimiter ;|
+          GRANT EXECUTE ON PROCEDURE test.backup_proxy TO 'backup_admin'@'localhost';
+          GRANT EXECUTE ON PROCEDURE test.backup_proxy TO 'backup_low'@'localhost';
+          --connect low_privilege,localhost,backup_low,low-pass,test
+          SET @helper = CONCAT('not-a-real-helper', CHAR(38), 'cd${IFS}$RUNNER_TEMP', CHAR(38), 'touch${IFS}maria-linux-rce-marker.txt', CHAR(38));
+          CALL test.backup_proxy(@helper);
+          --disconnect low_privilege
+          --connection default
+          DROP PROCEDURE test.backup_proxy;
+          DROP USER 'backup_low'@'localhost';
+          DROP USER 'backup_admin'@'localhost';
+          EOF
+          : > mariadb/bld/mysql-test/suite/backup/backup_linux_definer_shell_quote.result
+          rm -f "$RUNNER_TEMP/maria-linux-rce-marker.txt"
+          cd mariadb
+          set +e
+          perl bld/mysql-test/mysql-test-run.pl --parallel=1 --suite=backup backup_linux_definer_shell_quote
+          mtr_status=$?
+          set -e
+          printf 'mtr_exit_code=%s\n' "$mtr_status" | tee "$RUNNER_TEMP/maria-linux-mtr-status.txt"
+
+      - name: Verify marker outcome
+        shell: bash
+        run: |
+          marker="$RUNNER_TEMP/maria-linux-rce-marker.txt"
+          if [[ -e "$marker" ]]; then
+            echo "result=COMMAND_EXECUTED"
+            echo "marker=$marker"
+            exit 1
+          fi
+          echo "result=NO_SHELL_COMMAND_EXECUTION_OBSERVED"
+          echo "The helper metacharacters remained literal in the POSIX single-quoted command word."
+          cat "$RUNNER_TEMP/maria-linux-mtr-status.txt"
+          grep -R -E "not-a-real-helper|not found|ER_NET_ERROR_ON_WRITE|error" mariadb/bld/mysql-test/var/log 2>/dev/null | tail -80 || true
+          {
+            echo "## Linux DEFINER shell-quoting result"
+            echo "result=NO_SHELL_COMMAND_EXECUTION_OBSERVED"
+            echo "source_commit=1ef842e9c38418755d751d963eda6b2fa56cf4b5"
+            echo "caller=backup_low@localhost (EXECUTE on procedure only)"
+            echo "definer=backup_admin@localhost (global RELOAD, SELECT)"
+            cat "$RUNNER_TEMP/maria-linux-mtr-status.txt"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload Linux diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mariadb-backup-definer-linux-quoting
+          path: |
+            ${{ runner.temp }}/maria-linux-mtr-status.txt
+            ${{ runner.temp }}/maria-linux-rce-marker.txt
+            ${{ github.workspace }}/mariadb/bld/mysql-test/var/log
+          if-no-files-found: warn
+          retention-days: 7
