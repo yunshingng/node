@@ -82,7 +82,7 @@ jobs:
           CREATE USER 'backup_rce'@'localhost' IDENTIFIED BY 'marker-pass';
           GRANT RELOAD, SELECT ON *.* TO 'backup_rce'@'localhost';
           --connect probe,localhost,backup_rce,marker-pass,test
-          BACKUP SERVER WITH 'no-helper&pushd %TEMP%&whoami>maria-rce-proof.txt&popd&exit' OPTIONS CONCURRENT=1;
+          BACKUP SERVER WITH 'no-helper&pushd %TEMP%&whoami>maria-rce-proof.txt&popd&sort>NUL&rem' OPTIONS CONCURRENT=1;
           --disconnect probe
           --connection default
           DROP USER 'backup_rce'@'localhost';
@@ -103,6 +103,8 @@ jobs:
           if ($mtrExit -ne 0) {
             Write-Warning "MTR returned $mtrExit; marker verification will determine whether the command executed."
           }
+          $global:LASTEXITCODE = 0
+          exit 0
 
       - name: Verify the OS identity marker
         shell: pwsh
