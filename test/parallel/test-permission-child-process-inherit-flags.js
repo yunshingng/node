@@ -13,6 +13,7 @@ if (process.config.variables.node_without_node_options) {
 
 const assert = require('assert');
 const childProcess = require('child_process');
+const path = require('path');
 
 {
   assert.ok(process.permission.has('child'));
@@ -143,6 +144,61 @@ const childProcess = require('child_process');
   assert.deepStrictEqual(
     run(['--allow-fs-read', `${dir}/*`, `--allow-fs-read=${__filename}`]),
     ['false', 'true', 'true']);
+}
+
+
+{
+  // A Permission Model flag after the script entry point is a script argument,
+  // not a Node.js CLI option. It must not suppress permission inheritance.
+  for (const permissionArgument of ['--permission', '--permission-audit']) {
+    const args = [
+      path.join(__dirname, '..', 'fixtures', 'permission-child-process-inherit.js'),
+      permissionArgument,
+    ];
+    const expected = 'Permission Model inherited\n';
+
+    {
+      const { status, stdout, stderr } = childProcess.spawnSync(
+        process.execPath,
+        args,
+        { encoding: 'utf8', shell: false },
+      );
+      assert.strictEqual(status, 0, stderr);
+      assert.strictEqual(stdout, expected);
+    }
+
+    {
+      const stdout = childProcess.execFileSync(
+        process.execPath,
+        args,
+        { encoding: 'utf8', shell: false },
+      );
+      assert.strictEqual(stdout, expected);
+    }
+
+    {
+      const child = childProcess.spawn(process.execPath, args, { shell: false });
+      let stdout = '';
+      child.stdout.setEncoding('utf8');
+      child.stdout.on('data', (chunk) => { stdout += chunk; });
+      child.once('close', (code, signal) => {
+        assert.strictEqual(code, 0, 'spawn exited with signal ' + signal);
+        assert.strictEqual(stdout, expected);
+      });
+    }
+
+    {
+      childProcess.execFile(
+        process.execPath,
+        args,
+        { encoding: 'utf8', shell: false },
+        (error, stdout) => {
+          assert.ifError(error);
+          assert.strictEqual(stdout, expected);
+        },
+      );
+    }
+  }
 }
 
 {

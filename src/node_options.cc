@@ -682,6 +682,49 @@ size_t GetNodeOptionsEnd(const StringVector& args) {
   return args.size() - remaining.size() + 1;
 }
 
+bool HasPermissionFlag(const StringVector& args) {
+  // The bare config file flags take no value. Spell them out the way the
+  // config file reader does before the real parse, otherwise the parser would
+  // consume the next argument as the path.
+  StringVector remaining;
+  remaining.reserve(args.size());
+  for (const std::string& arg : args) {
+    remaining.push_back(IsBareConfigFileFlag(arg) ? DefaultConfigFileArg()
+                                                  : arg);
+  }
+
+  // Any errors are reported by the real parse later on.
+  PerProcessOptions options;
+  StringVector v8_args;
+  StringVector errors;
+  Parse(&remaining, nullptr, &v8_args, &options, kDisallowedInEnvvar, &errors);
+  return options.per_isolate->per_env->permission ||
+      options.per_isolate->per_env->permission_audit;
+}
+
+void HasPermissionFlagBinding(const FunctionCallbackInfo<Value>& args) {
+  Isolate* isolate = args.GetIsolate();
+  Local<Context> context = isolate->GetCurrentContext();
+  CHECK(args.Length() == 1);
+  CHECK(args[0]->IsArray());
+
+  Local<v8::Array> argv = args[0].As<v8::Array>();
+  StringVector argv_strings;
+  argv_strings.reserve(argv->Length());
+
+  for (uint32_t i = 0; i < argv->Length(); i++) {
+    Local<Value> value;
+    CHECK(argv->Get(context, i).ToLocal(&value));
+    CHECK(value->IsString());
+    Utf8Value argument(isolate, value);
+    CHECK(*argument != nullptr);
+    argv_strings.emplace_back(*argument, argument.length());
+  }
+
+  args.GetReturnValue().Set(
+      Boolean::New(isolate, HasPermissionFlag(argv_strings)));
+}
+
 // XXX: If you add an option here, please also add it to doc/node.1 and
 // doc/api/cli.md
 // TODO(addaleax): Make that unnecessary.
@@ -2576,6 +2619,8 @@ void Initialize(Local<Object> target,
   SetMethodNoSideEffect(
       context, target, "getCLIOptionsInfo", GetCLIOptionsInfo);
   SetMethodNoSideEffect(
+      context, target, "hasPermissionFlag", HasPermissionFlagBinding);
+  SetMethodNoSideEffect(
       context, target, "getOptionsAsFlags", GetOptionsAsFlags);
   SetMethodNoSideEffect(
       context, target, "getEmbedderOptions", GetEmbedderOptions);
@@ -2611,6 +2656,7 @@ void Initialize(Local<Object> target,
 void RegisterExternalReferences(ExternalReferenceRegistry* registry) {
   registry->Register(GetCLIOptionsValues);
   registry->Register(GetCLIOptionsInfo);
+  registry->Register(HasPermissionFlagBinding);
   registry->Register(GetOptionsAsFlags);
   registry->Register(GetEmbedderOptions);
   registry->Register(GetEnvOptionsInputType);
