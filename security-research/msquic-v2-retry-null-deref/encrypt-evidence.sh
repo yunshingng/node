@@ -43,13 +43,19 @@ IV_HEX="$(openssl rand -hex 16)"
 
 openssl enc -aes-256-cbc -K "$AES_HEX" -iv "$IV_HEX" \
   -in "$OUT/evidence.tar.gz" -out "$OUT/evidence.ciphertext"
-printf '%s' "$IV_HEX" | xxd -r -p > "$OUT/iv.bin"
+python3 - "$IV_HEX" "$OUT/iv.bin" <<'PY'
+import pathlib, sys
+pathlib.Path(sys.argv[2]).write_bytes(bytes.fromhex(sys.argv[1]))
+PY
 cat "$OUT/iv.bin" "$OUT/evidence.ciphertext" > "$OUT/authenticated.bin"
 openssl dgst -sha256 -mac HMAC -macopt "hexkey:$MAC_HEX" -binary \
   "$OUT/authenticated.bin" > "$OUT/mac.bin"
 cat "$OUT/iv.bin" "$OUT/evidence.ciphertext" "$OUT/mac.bin" > "$OUT/evidence.enc"
 
-printf '%s' "$MASTER_HEX" | xxd -r -p > "$OUT/master-key.bin"
+python3 - "$MASTER_HEX" "$OUT/master-key.bin" <<'PY'
+import pathlib, sys
+pathlib.Path(sys.argv[2]).write_bytes(bytes.fromhex(sys.argv[1]))
+PY
 openssl pkeyutl -encrypt -pubin -inkey "$PUB" \
   -pkeyopt rsa_padding_mode:oaep -pkeyopt rsa_oaep_md:sha256 \
   -in "$OUT/master-key.bin" -out "$OUT/master-key.enc"
