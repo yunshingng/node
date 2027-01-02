@@ -15,10 +15,13 @@ echo "CORE_LIMIT=$(ulimit -c)"
 
 export DOTNET_ROLL_FORWARD=LatestPatch
 export LD_LIBRARY_PATH="$LIB_DIR${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+# The GitHub runner image may contain a newer 10.0 patch than the pinned runtime.
+# Force the exact .NET 10.0.15 framework rather than selecting the image's 10.0.16.
+APP_RUN=(dotnet exec --fx-version 10.0.15 "$APP")
 
 echo "=== Runtime ==="
 dotnet --list-runtimes
-dotnet "$APP" --check-runtime
+"${APP_RUN[@]}" --check-runtime
 
 echo "=== Native MsQuic ==="
 ls -l "$LIB_DIR"/libmsquic.so*
@@ -72,7 +75,7 @@ run_case() {
   echo
   echo "=== CASE $name mode=$mode expected=$expected ==="
 
-  dotnet "$APP" server "$CERT_DIR/server.crt" "$CERT_DIR/server.key" \
+  "${APP_RUN[@]}" server "$CERT_DIR/server.crt" "$CERT_DIR/server.key" \
     >"$case_dir/server.log" 2>&1 &
   server_pid=$!
 
@@ -102,7 +105,7 @@ run_case() {
   relay_pid=$!
 
   sleep 0.2
-  dotnet "$APP" client "$marker" >"$case_dir/client.log" 2>&1 &
+  "${APP_RUN[@]}" client "$marker" >"$case_dir/client.log" 2>&1 &
   client_pid=$!
 
   # This marker is written only after ConnectAsync completes, i.e. after TLS
