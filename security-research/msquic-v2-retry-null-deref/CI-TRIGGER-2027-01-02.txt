@@ -1,0 +1,1 @@
+Trigger file for the pinned Release regression workflow. This file contains no test secrets or private evidence.
